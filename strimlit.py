@@ -1,111 +1,95 @@
 import streamlit as st
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
 from tensorflow.keras.models import load_model
 from sklearn.preprocessing import MinMaxScaler
-import matplotlib.pyplot as plt
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
-# =============================
-# KONFIGURASI HALAMAN
-# =============================
-st.set_page_config(
-    page_title="Prediksi Time Series dengan LSTM",
-    layout="wide"
-)
+st.set_page_config(page_title="Prediksi Harga LSTM", layout="wide")
+st.title("📈 Prediksi Harga Komoditas Pangan dengan LSTM")
 
-st.title("📈 Aplikasi Prediksi Time Series Menggunakan LSTM")
-st.write("Aplikasi ini langsung menggunakan data dan model yang sudah disiapkan (tanpa upload data).")
-
-# =============================
-# LOAD MODEL
-# =============================
 @st.cache_resource
 def load_lstm_model():
     return load_model("model_lstm.keras")
 
 model = load_lstm_model()
-st.success("Model LSTM berhasil dimuat")
 
-# =============================
-# LOAD DATA (SESUAI COLAB)
-# =============================
-# =============================
-# LOAD DATA (SESUAI COLAB)
-# =============================
-@st.cache_data
-def load_data():
-    # SESUAI DENGAN KODE COLAB
-    # Pastikan file Excel berada di folder yang sama dengan file streamlit
-    file_path = r"C:\Users\asus\Downloads\Data Pangan NEW.xlsx"
+st.sidebar.header("📂 Input Data")
 
-    df = pd.read_excel(file_path)
-    return df
+uploaded_file = st.sidebar.file_uploader("Upload data CSV", type=["csv"])
+window_size = st.sidebar.number_input("Window Size (Lookback)", min_value=1, value=14)
 
-data = load_data()
+if uploaded_file is not None:
+    data = pd.read_csv(uploaded_file, sep=";")
 
-st.subheader("📊 Data yang Digunakan")
-st.dataframe(data.head())
+    st.subheader("📊 Data Awal")
+    st.dataframe(data.head())
 
-# =============================
-# PILIH KOLOM TARGET
-# =============================
-target_column = data.columns[0]  # asumsi 1 kolom utama
-values = data[target_column].values.reshape(-1, 1)
+    # Kolom wajib ada minimal 2
+    exclude_cols = ["No.", "Tanggal"]
+    for col in data.columns:
+        if col not in exclude_cols:
+            data[col] = pd.to_numeric(data[col], errors="coerce")
 
-# =============================
-# NORMALISASI
-# =============================
-scaler = MinMaxScaler(feature_range=(0, 1))
-scaled_data = scaler.fit_transform(values)
+    numeric_cols = [col for col in data.columns if col not in exclude_cols and pd.api.types.is_numeric_dtype(data[col])]
 
-# =============================
-# PARAMETER MODEL
-# =============================
-st.subheader("⚙️ Parameter Prediksi")
-time_step = st.number_input("Time Step", min_value=1, max_value=100, value=10)
-pred_days = st.number_input("Jumlah langkah prediksi ke depan", min_value=1, max_value=100, value=10)
+    selected_cols = st.multiselect("Pilih tepat 2 komoditas:", numeric_cols, default=numeric_cols[:2])
 
-# =============================
-# BUAT SEQUENCE
-# =============================
-def create_sequences(data, time_step):
+    if len(selected_cols) != 2:
+        st.error("❌ Harus memilih tepat 2 kolom numerik!")
+        st.stop()
+
+    st.success(f"Komoditas dipilih: {selected_cols[0]} & {selected_cols[1]}")
+
+    # Ambil data
+    values = data[selected_cols].dropna().values   # (n,2)
+
+    scaler = MinMaxScaler()
+    scaled = scaler.fit_transform(values)
+
+    # Sequence
     X = []
-    for i in range(len(data) - time_step):
-        X.append(data[i:i + time_step, 0])
-    return np.array(X)
+    for i in range(window_size, len(scaled)):
+        X.append(scaled[i-window_size:i, :])
+    X = np.array(X)
 
-X_input = create_sequences(scaled_data, time_step)
-X_input = X_input.reshape((X_input.shape[0], X_input.shape[1], 1))
+    # Prediksi multi-output
+    predictions = model.predict(X)   # shape (n,2)
 
-# =============================
-# PREDIKSI
-# =============================
-if st.button("🔮 Lakukan Prediksi"):
-    last_sequence = X_input[-1]
-    predictions = []
-    current_input = last_sequence
+    # Inverse transform
+    pred_inv = scaler.inverse_transform(predictions)
+    actual = values[window_size:, :]
 
-    for _ in range(pred_days):
-        pred = model.predict(current_input.reshape(1, time_step, 1), verbose=0)
-        predictions.append(pred[0, 0])
-        current_input = np.append(current_input[1:], pred)
+    # Loop hasil tiap komoditas
+    for idx, col_name in enumerate(selected_cols):
 
-    predictions = np.array(predictions).reshape(-1, 1)
-    predictions_inverse = scaler.inverse_transform(predictions)
+        st.markdown(f"## 🔹 Prediksi Harga {col_name}")
 
-    # =============================
-    # VISUALISASI
-    # =============================
-    st.subheader("📈 Hasil Prediksi")
-    fig, ax = plt.subplots()
-    ax.plot(values, label="Data Aktual")
-    ax.plot(range(len(values), len(values) + pred_days), predictions_inverse, label="Prediksi")
-    ax.legend()
-    st.pyplot(fig)
+        actual_series = actual[:, idx]
+        pred_series = pred_inv[:, idx]
 
-    # =============================
-    # TABEL HASIL
-    # =============================
-    result_df = pd.DataFrame({"Prediksi": predictions_inverse.flatten()})
-    st.subheader("📋 Tabel Hasil Prediksi")
-    st.dataframe(result_df)
+        # Plot
+        fig, ax = plt.subplots(figsize=(12, 4))
+        ax.plot(actual_series, label="Aktual")
+        ax.plot(pred_series, label="Prediksi")
+        ax.set_title(f"Prediksi Harga {col_name}")
+        ax.set_xlabel("Waktu")
+        ax.set_ylabel("Harga")
+        ax.legend()
+        st.pyplot(fig)
+
+        # Evaluasi
+        mae = mean_absolute_error(actual_series, pred_series)
+        rmse = np.sqrt(mean_squared_error(actual_series, pred_series))
+        r2 = r2_score(actual_series, pred_series)
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("MAE", f"{mae:.2f}")
+        c2.metric("RMSE", f"{rmse:.2f}")
+        c3.metric("R²", f"{r2:.4f}")
+
+        st.markdown("---")
+
+else:
+    st.info("Silakan upload data CSV terlebih dahulu.")
