@@ -6,6 +6,7 @@ from tensorflow.keras.models import load_model
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
+# EDIT
 st.set_page_config(page_title="Prediksi Harga LSTM", layout="wide")
 st.title("📈 Prediksi Harga Komoditas Pangan dengan LSTM")
 
